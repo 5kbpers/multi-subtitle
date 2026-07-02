@@ -74,6 +74,14 @@ function renderStatus(status: Status | null): void {
   select.onchange = () => void selectTrack(select.value);
 }
 
+/** Mirror the overlay's styling onto the mini preview line (scaled down). */
+function updatePreview(s: Settings): void {
+  const line = $('previewLine');
+  line.style.color = s.color;
+  line.style.fontSize = `${Math.round(s.fontSize * 0.6)}px`;
+  line.classList.toggle('no-bg', !s.background);
+}
+
 function bindSettings(s: Settings): void {
   const enabled = $<HTMLInputElement>('enabled');
   const prefs = $<HTMLInputElement>('prefs');
@@ -93,26 +101,36 @@ function bindSettings(s: Settings): void {
   color.value = s.color;
   background.checked = s.background;
 
-  enabled.onchange = () => void saveSettings({ enabled: enabled.checked });
+  const save = (patch: Partial<Settings>) => void saveSettings(patch).then(updatePreview);
+
+  enabled.onchange = () => save({ enabled: enabled.checked });
   prefs.onchange = () =>
-    void saveSettings({
+    save({
       secondaryLanguages: prefs.value.split(',').map((x) => x.trim()).filter(Boolean),
     });
   fontSize.oninput = () => {
     fontSizeVal.textContent = fontSize.value;
-    void saveSettings({ fontSize: Number(fontSize.value) });
+    save({ fontSize: Number(fontSize.value) });
   };
   offset.oninput = () => {
     offsetVal.textContent = offset.value;
-    void saveSettings({ offset: Number(offset.value) });
+    save({ offset: Number(offset.value) });
   };
-  color.onchange = () => void saveSettings({ color: color.value });
-  background.onchange = () => void saveSettings({ background: background.checked });
+  color.oninput = () => save({ color: color.value });
+  background.onchange = () => save({ background: background.checked });
+
+  updatePreview(s);
 }
 
 async function main(): Promise<void> {
   bindSettings(await loadSettings());
   renderStatus(await getStatus());
+  // Track state changes while the popup stays open (tracks appear once
+  // playback starts). Skip refreshes while the user is in the select.
+  setInterval(() => {
+    if (document.activeElement?.id === 'secondary') return;
+    void getStatus().then(renderStatus);
+  }, 2000);
 }
 
 void main();

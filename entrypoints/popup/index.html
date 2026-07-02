@@ -8,10 +8,13 @@
   </head>
   <body>
     <header>
-      <h1>Multi-Subtitle</h1>
-      <label class="switch">
+      <div class="brand">
+        <div class="logo" aria-hidden="true"><span></span><span></span></div>
+        <h1>Multi&#8209;Subtitle</h1>
+      </div>
+      <label class="switch" title="Enable secondary subtitles">
         <input type="checkbox" id="enabled" />
-        <span>On</span>
+        <span class="track"><span class="thumb"></span></span>
       </label>
     </header>
 
@@ -20,41 +23,67 @@
       <span id="statusText">Open a supported streaming site.</span>
     </section>
 
+    <section class="preview" aria-hidden="true">
+      <div class="preview-glow"></div>
+      <div class="preview-lines">
+        <div class="preview-secondary" id="previewLine">今天天气真好</div>
+        <div class="preview-primary">What a beautiful day</div>
+      </div>
+    </section>
+
     <section class="field">
       <label for="secondary">Secondary subtitle language</label>
-      <select id="secondary"></select>
+      <div class="select-wrap">
+        <select id="secondary"></select>
+      </div>
       <p class="hint" id="hint">
         Bilingual only works when the title offers this language natively.
       </p>
     </section>
 
     <details class="field">
-      <summary>Preferred languages (fallback order)</summary>
-      <input id="prefs" type="text" placeholder="en, zh-Hans, ja" />
-      <p class="hint">Comma-separated codes. First available match is used automatically.</p>
+      <summary>
+        <span>Preferred languages</span>
+        <svg class="chev" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </summary>
+      <div class="body">
+        <input id="prefs" type="text" placeholder="en, zh-Hans, ja" spellcheck="false" />
+        <p class="hint">Comma-separated codes, first available match wins.</p>
+      </div>
     </details>
 
     <details class="field">
-      <summary>Appearance</summary>
-      <div class="row">
-        <label for="fontSize">Font size</label>
-        <input id="fontSize" type="range" min="12" max="40" />
-        <span id="fontSizeVal"></span>
-      </div>
-      <div class="row">
-        <label for="offset">Height</label>
-        <input id="offset" type="range" min="0" max="240" />
-        <span id="offsetVal"></span>
-      </div>
-      <div class="row">
-        <label for="color">Color</label>
-        <input id="color" type="color" />
-      </div>
-      <div class="row">
-        <label for="background">Background box</label>
-        <input id="background" type="checkbox" />
+      <summary>
+        <span>Appearance</span>
+        <svg class="chev" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </summary>
+      <div class="body">
+        <div class="row">
+          <label for="fontSize">Size</label>
+          <input id="fontSize" type="range" min="12" max="40" />
+          <span id="fontSizeVal"></span>
+        </div>
+        <div class="row">
+          <label for="offset">Height</label>
+          <input id="offset" type="range" min="0" max="240" />
+          <span id="offsetVal"></span>
+        </div>
+        <div class="row">
+          <label for="color">Color</label>
+          <span class="spacer"></span>
+          <input id="color" type="color" />
+        </div>
+        <div class="row">
+          <label for="background">Background box</label>
+          <span class="spacer"></span>
+          <input id="background" type="checkbox" class="mini-toggle" />
+        </div>
       </div>
     </details>
+
+    <footer>
+      <span>No AI · native subtitle tracks only</span>
+    </footer>
 
     <script type="module" src="./main.ts"></script>
   </body>
