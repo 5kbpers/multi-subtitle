@@ -7,6 +7,19 @@ export default defineConfig({
     description:
       "Dual native subtitles across Netflix, YouTube, Disney+, Max, Prime Video, Apple TV+, Crunchyroll, Viki, Hulu and more. No AI, no cloud — it uses the platforms' own subtitle tracks.",
     permissions: ['storage'],
+    icons: {
+      16: 'icon-16.png',
+      32: 'icon-32.png',
+      48: 'icon-48.png',
+      128: 'icon-128.png',
+    },
+    action: {
+      default_icon: {
+        16: 'icon-16.png',
+        32: 'icon-32.png',
+        48: 'icon-48.png',
+      },
+    },
     // The subtitle segments live on CDNs (cloudfront/akamai/...) whose hostnames
     // vary per title, so the background fetcher needs broad host access. This is
     // the same trade-off every dual-subtitle extension makes. Reviewers will ask
