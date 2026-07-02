@@ -49,17 +49,29 @@ shared code lives in `src/core/hls.ts` and `src/platforms/hls-platform.ts`.
   renders subtitles into the DOM directly, which would allow a DOM-scrape
   fallback.
 
-## YouTube — 🟡 scaffolded
+## YouTube — ✅ verified live (2026-07)
 
-- **Capture:** `window.ytInitialPlayerResponse` (polled briefly at startup) +
+- **Track list:** `window.ytInitialPlayerResponse` (polled briefly at startup) +
   fetch hook on `/youtubei/v1/player` for SPA navigations. Payload:
-  `captions.playerCaptionsTracklistRenderer`.
-- **Tracks:** `captionTracks[]` → `baseUrl`, `languageCode`, `name`, `kind`
-  (`asr` = auto-generated, flagged like SDH so human tracks win), `vssId`.
-- **Load:** `baseUrl` + `&fmt=vtt` → WebVTT. No `tlang` (machine translation —
-  out of scope).
-- **Container:** `#movie_player`. **Verify live:** baseUrl expiry behavior,
-  whether `ytInitialPlayerResponse` polling wins the race on cold loads.
+  `captions.playerCaptionsTracklistRenderer`. `kind: "asr"` (auto-generated) is
+  flagged like SDH so human tracks win auto-selection. No `tlang` (machine
+  translation — out of scope).
+- **Cue download — do NOT fetch URLs.** timedtext URLs carry one-shot POT
+  (proof-of-origin) tokens: refetching from a content script, the background
+  worker, or even the page itself returns an empty 200. Also, YouTube enforces
+  Trusted Types (`require-trusted-types-for 'script'`), which is why the hook
+  is a manifest `world: "MAIN"` content script, not injectScript().
+- **Player-driven capture instead:** on a `fetchTrack` command
+  (`multi-subtitle/cmd` postMessage), the hook waits for the player API, saves
+  CC state, enables captions, waits for the module's tracklist,
+  `setOption('captions','track',{languageCode})` → the player itself downloads
+  json3 timedtext (via XHR, caught by our sniffer), then CC state is restored.
+  POT intermittently serves empty 200s — the driver retries up to 3× with
+  `setOption('captions','reload', true)` (the player re-mints a token).
+  Captures are cached per `lang|kind` for the current video.
+- **Format:** json3 (`{ events: [{ tStartMs, dDurationMs, segs }] }`) →
+  `parseJson3`.
+- **Container:** `#movie_player`.
 
 ## Crunchyroll — 🟡 scaffolded
 

@@ -1,14 +1,17 @@
 import type { PlatformAdapter } from './adapter';
 import { nearestPlayerContainer } from './adapter';
 import type { SubtitleCue, SubtitleTrack, TrackList } from '../core/types';
-import { fetchText } from '../core/net';
-import { parseVtt } from '../core/parsers/vtt';
+import { CMD_SOURCE, HOOK_SOURCE, type HookCommand, type RawCapture } from '../core/messaging';
+import { parseJson3 } from '../core/parsers/json3';
 
 /**
- * YouTube. Tracks come from the player response's caption renderer (captured by
- * the page hook). Appending `fmt=vtt` to a track's baseUrl makes the timedtext
- * endpoint return WebVTT, so the standard parser applies. ASR (auto-generated)
- * tracks are kept but flagged like SDH so human tracks win auto-selection.
+ * YouTube. The track LIST comes from the player response, but the cues can't
+ * be downloaded by us at all: timedtext URLs carry one-shot POT tokens and any
+ * refetch — content script, background, even the page itself — gets an empty
+ * 200. loadTrack instead commands the MAIN-world hook to drive the player's
+ * own captions API to the wanted language for a moment; the player downloads
+ * json3 timedtext with a fresh token, the hook captures it, and we parse that.
+ * ASR (auto-generated) tracks are flagged like SDH so human tracks win.
  */
 interface YtName {
   simpleText?: string;
@@ -24,9 +27,50 @@ interface YtCaptionTrack {
 interface YtRenderer {
   captionTracks?: YtCaptionTrack[];
 }
+interface YtTimedtextCapture {
+  timedtext?: { lang: string; kind: string; json: unknown };
+}
 
 const labelOf = (n?: YtName): string | undefined =>
   n?.simpleText ?? n?.runs?.map((r) => r.text ?? '').join('') ?? undefined;
+
+/** track.id encodes what the player driver needs: "<lang>|<kind>". */
+const trackKey = (languageCode: string, kind: string): string => `${languageCode}|${kind}`;
+
+function requestTimedtext(languageCode: string, kind: string): Promise<SubtitleCue[]> {
+  return new Promise((resolve, reject) => {
+    // Generous: the hook may need to wait for the player API (~10s) and retry
+    // empty POT-blocked responses (3 × 6s) before a capture lands.
+    const timeout = setTimeout(() => {
+      window.removeEventListener('message', onMessage);
+      reject(new Error(`timed out waiting for YouTube timedtext ${languageCode}`));
+    }, 35000);
+
+    function onMessage(ev: MessageEvent): void {
+      if (ev.source !== window) return;
+      const d = ev.data as RawCapture;
+      if (d?.source !== HOOK_SOURCE || d.platform !== 'youtube') return;
+      const tt = (d.payload as YtTimedtextCapture)?.timedtext;
+      if (!tt || tt.lang !== languageCode || (tt.kind ?? '') !== kind) return;
+      clearTimeout(timeout);
+      window.removeEventListener('message', onMessage);
+      try {
+        resolve(parseJson3(tt.json));
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+
+    window.addEventListener('message', onMessage);
+    const cmd: HookCommand = {
+      source: CMD_SOURCE,
+      platform: 'youtube',
+      cmd: 'fetchTrack',
+      track: { languageCode, ...(kind ? { kind } : {}) },
+    };
+    window.postMessage(cmd, '*');
+  });
+}
 
 export const youtubeAdapter: PlatformAdapter = {
   platform: 'youtube',
@@ -34,18 +78,20 @@ export const youtubeAdapter: PlatformAdapter = {
   matches: (host) => /(^|\.)youtube\.com$/.test(host),
 
   normalize(titleId, payload): TrackList | null {
+    // Timedtext captures also flow through here — they're consumed by the
+    // loadTrack listener, not the track-list pipeline.
+    if ((payload as YtTimedtextCapture)?.timedtext) return null;
     const raw = (payload as YtRenderer)?.captionTracks;
     if (!Array.isArray(raw)) return null;
     const tracks: SubtitleTrack[] = [];
     for (const t of raw) {
-      if (!t.baseUrl || !t.languageCode) continue;
+      if (!t.languageCode) continue;
       tracks.push({
-        id: t.vssId ?? `${t.languageCode}-${tracks.length}`,
+        id: trackKey(t.languageCode, t.kind ?? ''),
         language: t.languageCode,
         label: labelOf(t.name) ?? t.languageCode,
-        format: 'vtt',
+        format: 'vtt', // parsed from captured json3; no URL is ever fetched
         sdh: t.kind === 'asr', // deprioritized by pickSecondary, same as CC
-        url: t.baseUrl + (t.baseUrl.includes('?') ? '&' : '?') + 'fmt=vtt',
       });
     }
     if (!tracks.length) return null;
@@ -53,8 +99,8 @@ export const youtubeAdapter: PlatformAdapter = {
   },
 
   async loadTrack(track: SubtitleTrack): Promise<SubtitleCue[]> {
-    if (!track.url) return [];
-    return parseVtt(await fetchText(track.url));
+    const [languageCode, kind = ''] = track.id.split('|');
+    return requestTimedtext(languageCode ?? track.language, kind);
   },
 
   getVideoElement: () =>

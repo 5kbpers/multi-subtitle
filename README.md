@@ -13,7 +13,7 @@ the second language only appears when the title itself offers it natively.
 | Platform | Status | How subtitles are captured |
 |---|---|---|
 | **Netflix** | ✅ Implemented | Hooks `JSON.parse`, reads the player manifest's `timedtexttracks` (WebVTT / DFXP). |
-| **YouTube** | 🟡 Scaffolded | Player response `captionTracks` (`ytInitialPlayerResponse` + `/youtubei/v1/player`), fetched as WebVTT via `fmt=vtt`. Native tracks only — no `tlang` machine translation. |
+| **YouTube** | ✅ Verified live | Track list from the player response; cues are **player-driven**: timedtext URLs are POT-signed (any refetch gets an empty 200), so the hook briefly drives the player's own captions API to the wanted language and captures the json3 it downloads. Native tracks only — no `tlang` machine translation. |
 | **Disney+ / Hotstar** | 🟡 Scaffolded | HLS master playlist → `EXT-X-MEDIA:TYPE=SUBTITLES` → stitched WebVTT segments. |
 | **Max (HBO)** | 🟡 Scaffolded | Same HLS+WebVTT path as Disney+. |
 | **Apple TV+** | 🟡 Scaffolded | Same HLS+WebVTT path. |

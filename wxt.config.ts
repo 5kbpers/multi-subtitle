@@ -13,15 +13,6 @@ export default defineConfig({
     // about it — the justification is "download subtitle files the player already
     // requested." Narrow this later if we can enumerate the CDN hosts.
     host_permissions: ['<all_urls>'],
-    // The MAIN-world hook is injected by the content script via injectScript(),
-    // so the page must be allowed to load it. WXT converts this to the MV2 string
-    // form for Firefox automatically.
-    web_accessible_resources: [
-      {
-        resources: ['page-hook.js'],
-        matches: ['<all_urls>'],
-      },
-    ],
     browser_specific_settings: {
       gecko: {
         id: 'multi-subtitle@local.dev',

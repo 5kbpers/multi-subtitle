@@ -181,9 +181,12 @@ function sniffJson(re: RegExp, cb: (url: string, json: unknown) => void): void {
     if (url && re.test(url)) {
       this.addEventListener('load', () => {
         try {
+          // Note: an empty body (YouTube's POT enforcement intermittently
+          // serves 200 with no content) fails JSON.parse and is skipped —
+          // callers treat "no capture" as retryable.
           if (this.responseType === '' || this.responseType === 'text') {
             cb(url, JSON.parse(this.responseText));
-          } else if (this.responseType === 'json') {
+          } else if (this.responseType === 'json' && this.response != null) {
             cb(url, this.response);
           }
         } catch {
@@ -196,14 +199,24 @@ function sniffJson(re: RegExp, cb: (url: string, json: unknown) => void): void {
 }
 
 /**
- * YouTube. Caption tracks live in the player response:
- * `captions.playerCaptionsTracklistRenderer.captionTracks`. The first page load
- * inlines it as `window.ytInitialPlayerResponse` (poll briefly for it); SPA
- * navigations fetch `/youtubei/v1/player`. Only native tracks are used — the
- * `tlang` translation feature is machine translation and out of scope.
+ * YouTube. Two jobs:
+ *
+ * 1. Track list — from the player response
+ *    (`captions.playerCaptionsTracklistRenderer.captionTracks`): inlined as
+ *    `window.ytInitialPlayerResponse` on first load (polled briefly), fetched
+ *    from `/youtubei/v1/player` on SPA navigations. Only native tracks — the
+ *    `tlang` translation feature is machine translation and out of scope.
+ *
+ * 2. Cue download — timedtext URLs are POT-signed one-shot tokens: refetching
+ *    them from ANY other context (content script, background, even the page
+ *    itself) returns an empty 200. So we never download. Instead, on a
+ *    'fetchTrack' command from the content script we drive the player's own
+ *    captions API (setOption) to the wanted language for a moment; the player
+ *    fetches json3 timedtext with a fresh token, our fetch hook captures the
+ *    response, and the previous CC state is restored.
  */
 function hookYoutube(): void {
-  const posted = new Set<string>();
+  const postedTitles = new Set<string>();
   const tryPost = (pr: unknown): void => {
     const r = pr as {
       videoDetails?: { videoId?: unknown };
@@ -211,8 +224,8 @@ function hookYoutube(): void {
     };
     const renderer = r?.captions?.playerCaptionsTracklistRenderer;
     const vid = r?.videoDetails?.videoId;
-    if (vid != null && Array.isArray(renderer?.captionTracks) && !posted.has(String(vid))) {
-      posted.add(String(vid));
+    if (vid != null && Array.isArray(renderer?.captionTracks) && !postedTitles.has(String(vid))) {
+      postedTitles.add(String(vid));
       post('youtube', String(vid), renderer);
     }
   };
@@ -222,7 +235,97 @@ function hookYoutube(): void {
     tryPost((window as { ytInitialPlayerResponse?: unknown }).ytInitialPlayerResponse);
     if (++tries >= 20) clearInterval(timer);
   }, 500);
-  sniffJson(/\/youtubei\/v1\/player/, (_url, j) => tryPost(j));
+
+  // One sniffer for both the SPA player response and timedtext bodies.
+  const ttCache = new Map<string, unknown>(); // "lang|kind" -> json3
+  sniffJson(/\/youtubei\/v1\/player|\/api\/timedtext/, (url, j) => {
+    if (/\/api\/timedtext/.test(url)) {
+      try {
+        const q = new URL(url).searchParams;
+        const lang = q.get('lang');
+        if (!lang || q.get('fmt') !== 'json3' || q.get('tlang')) return;
+        const key = `${lang}|${q.get('kind') ?? ''}`;
+        ttCache.set(key, j);
+        post('youtube', q.get('v') ?? 'unknown', {
+          timedtext: { lang, kind: q.get('kind') ?? '', json: j },
+        });
+      } catch {
+        /* ignore */
+      }
+    } else {
+      ttCache.clear(); // new video → old captures are stale
+      tryPost(j);
+    }
+  });
+
+  // Player driver: briefly switch the captions track so the player itself
+  // downloads the wanted language, then restore what the user had.
+  type YtPlayer = HTMLElement & {
+    getOption?: (mod: string, opt: string) => unknown;
+    setOption?: (mod: string, opt: string, value: unknown) => void;
+  };
+  const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+  const fetchViaPlayer = async (track: { languageCode: string; kind?: string }): Promise<void> => {
+    const key = `${track.languageCode}|${track.kind ?? ''}`;
+    const cached = ttCache.get(key);
+    if (cached) {
+      // Already captured once — repost for the new consumer.
+      post('youtube', 'cached', {
+        timedtext: { lang: track.languageCode, kind: track.kind ?? '', json: cached },
+      });
+      return;
+    }
+
+    // The command can arrive before the player API exists — wait for it.
+    let p: YtPlayer | null = null;
+    let btn: HTMLButtonElement | null = null;
+    for (let i = 0; i < 40; i++) {
+      p = document.getElementById('movie_player') as YtPlayer | null;
+      btn = document.querySelector<HTMLButtonElement>('.ytp-subtitles-button');
+      if (p?.setOption && p.getOption && btn) break;
+      await sleepMs(250);
+    }
+    if (!p?.setOption || !p.getOption || !btn) return;
+
+    const ccWasOn = btn.getAttribute('aria-pressed') === 'true';
+    const prev = p.getOption('captions', 'track') as
+      | { languageCode?: string; kind?: string }
+      | undefined;
+    if (!ccWasOn) btn.click(); // loads the captions module (fetches the default track)
+    // The module initializes asynchronously — setOption is swallowed until the
+    // track list is populated. Wait for it (also catches the default-track
+    // capture, which may already satisfy the request).
+    for (let i = 0; i < 20 && !ttCache.has(key); i++) {
+      const list = p.getOption('captions', 'tracklist') as unknown[] | undefined;
+      if (Array.isArray(list) && list.length) break;
+      await sleepMs(250);
+    }
+    p.setOption('captions', 'track', {
+      languageCode: track.languageCode,
+      ...(track.kind ? { kind: track.kind } : {}),
+    });
+    // Wait until our fetch hook has captured the response. YouTube's POT
+    // enforcement intermittently serves an empty 200 — in that case ask the
+    // player to reload the track (it re-mints a fresh token) and wait again.
+    for (let attempt = 0; attempt < 3 && !ttCache.has(key); attempt++) {
+      for (let i = 0; i < 24 && !ttCache.has(key); i++) await sleepMs(250);
+      if (!ttCache.has(key)) p.setOption('captions', 'reload', true);
+    }
+    if (prev?.languageCode) {
+      p.setOption('captions', 'track', {
+        languageCode: prev.languageCode,
+        ...(prev.kind ? { kind: prev.kind } : {}),
+      });
+    }
+    if (!ccWasOn) btn.click();
+  };
+
+  window.addEventListener('message', (ev: MessageEvent) => {
+    if (ev.source !== window) return;
+    const d = ev.data as { source?: string; platform?: string; cmd?: string; track?: { languageCode: string; kind?: string } };
+    if (d?.source !== 'multi-subtitle/cmd' || d.platform !== 'youtube') return;
+    if (d.cmd === 'fetchTrack' && d.track?.languageCode) void fetchViaPlayer(d.track);
+  });
 }
 
 /**
